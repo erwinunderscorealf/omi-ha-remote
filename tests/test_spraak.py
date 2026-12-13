@@ -14,7 +14,7 @@ from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 
 from custom_components.omi import spraak
-from custom_components.omi.const import DOMAIN
+from custom_components.omi.const import DOMAIN, MAX_VERVOLGEN
 from custom_components.omi.gesprek import Gesprek
 from custom_components.omi.hanger import OmiHanger
 from custom_components.omi.spraak import Opname, OpusDecoder
@@ -169,6 +169,50 @@ async def test_gesprek(hass: HomeAssistant, wedervraag: bool) -> None:
     assert gesprek["room"] == "Kamer" and gesprek["heard"] == "hoe laat" and gesprek["error"] == ""
     assert g.status == "idle"
     h.tril.assert_any_await(1, keer=2)
+
+
+async def test_vervolg_rem(hass: HomeAssistant) -> None:
+    """Blijft Nova wedervragen stellen, dan na MAX_VERVOLGEN keer op rij stoppen."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_ADDRESS: ADRES},
+        options={"pipeline": "abc", "receivers": {"11:22": {"speaker": "media_player.kamer", "room": "Kamer"}}},
+    )
+    h = OmiHanger(hass, ADRES, "Omi")
+    h.codec, h.ontvanger_bron = 21, "11:22"
+    h.tril = AsyncMock()
+    g = Gesprek(hass, entry, h)
+    async_mock_service(hass, "media_player", "play_media")
+    runs = []
+
+    async def nep_pipeline(hass, *, event_callback, stt_stream, conversation_id, **kw):
+        _ = [b async for b in stt_stream]
+        runs.append(conversation_id)
+        event_callback(PipelineEvent(PipelineEventType.STT_END, {"stt_output": {"text": "ja"}}))
+        event_callback(PipelineEvent(PipelineEventType.INTENT_END, {"intent_output": {
+            "conversation_id": "g1", "continue_conversation": True,
+            "response": {"speech": {"plain": {"speech": "En verder?"}}}}}))
+        event_callback(PipelineEvent(PipelineEventType.TTS_END, {"tts_output": {"url": "http://x/tts.mp3"}}))
+
+    with (
+        patch("custom_components.omi.gesprek.OpusDecoder", NepDecoder),
+        patch("custom_components.omi.gesprek.async_pipeline_from_audio_stream", nep_pipeline),
+        patch("custom_components.omi.spraak.STILTE_S", 0.2),
+        patch("custom_components.omi.gesprek.NA_ANTWOORD_S", 0),
+        patch("custom_components.omi.gesprek.NA_ANTWOORD_PER_TEKEN_S", 0),
+        patch("custom_components.omi.gesprek.TRIL_NEGEER_S", 0),
+    ):
+        taak = hass.async_create_task(g.tik())
+        gezien = 0
+        while not taak.done():
+            if g._opname is not None and len(runs) == gezien:
+                for _ in range(50):
+                    g.audio(LUID)
+                gezien += 1
+            await asyncio.sleep(0.01)
+        await taak
+
+    assert len(runs) == 1 + MAX_VERVOLGEN          # tik + drie vervolgen, dan stil
+    assert g.status == "idle"
 
 
 async def test_te_kort_en_fout(hass: HomeAssistant) -> None:

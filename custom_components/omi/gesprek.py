@@ -3,7 +3,8 @@
 1. Tik → korte tril → opnemen (de laatste 0,4 s vóór de tik gaan mee).
 2. Stilte (1,2 s) of een tweede tik → dubbele tril → de audio gaat door de pipeline.
 3. Het antwoord (TTS) klinkt op de speaker die bij de huidige ontvanger hoort.
-4. Wedervraag → na het antwoord korte tril en zonder tik nog eens luisteren.
+4. Wedervraag → na het antwoord korte tril en zonder tik nog eens luisteren; dat
+   herhaalt zich na elke wedervraag, met een rem van MAX_VERVOLGEN keer op rij.
 5. Dubbeltik = nieuw gesprek. Fout = lange tril.
 """
 
@@ -37,6 +38,7 @@ from .const import (
     EVENT_GESPREK,
     EVENT_LUISTEREN_KLAAR,
     EVENT_LUISTERT,
+    MAX_VERVOLGEN,
     MIN_SPRAAK_S,
     NA_ANTWOORD_PER_TEKEN_S,
     NA_ANTWOORD_S,
@@ -103,7 +105,8 @@ class Gesprek:
         _LOGGER.debug("%s: nieuw gesprek", self.hanger.naam)
         await self.hanger.tril(2)
 
-    async def tik(self, vervolg: bool = False) -> None:
+    async def tik(self, vervolg: int = 0) -> None:
+        """vervolg = hoeveelste keer op rij er zonder tik wordt doorgeluisterd (0 = tik)."""
         if self._opname is not None:          # tweede tik: klaar met praten
             self._stop.set()
             return
@@ -128,11 +131,16 @@ class Gesprek:
             self._decoder = None
             self._bezig = False
             self._zet_status("idle")
-        # Net als de spraakkastjes: na een wedervraag één keer zonder tik doorluisteren.
-        if nog_eens and not vervolg:
-            await self.tik(vervolg=True)
+        # Net als de spraakkastjes: zolang Nova een wedervraag stelt, zonder tik
+        # doorluisteren. De keten stopt bij een antwoord zonder vraag, een fout, een
+        # lege vervolgopname of na MAX_VERVOLGEN keer op rij (geen keten van verzonnen
+        # tekst). Een nieuwe tik begint weer bij 0.
+        if nog_eens and vervolg < MAX_VERVOLGEN:
+            await self.tik(vervolg=vervolg + 1)
+        elif nog_eens:
+            _LOGGER.debug("%s: %d vervolgen op rij, niet verder luisteren", self.hanger.naam, vervolg)
 
-    async def _vraag_en_antwoord(self, vervolg: bool, ruimte: str, speaker: str | None) -> bool:
+    async def _vraag_en_antwoord(self, vervolg: int, ruimte: str, speaker: str | None) -> bool:
         """Geeft True als er een wedervraag is uitgesproken."""
         self._decoder = OpusDecoder()
         self._stop.clear()

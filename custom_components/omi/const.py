@@ -27,6 +27,7 @@ NEGEER_S = 0.5             # tikgeluid van de knop (rms 2000-4000) niet als spra
 STILTE_S = 1.2             # zoveel stilte na spraak = klaar
 MIN_SPRAAK_S = 0.3
 VERVOLG_WACHT_S = 6.0      # na een wedervraag zo lang wachten op een antwoord
+MAX_VERVOLGEN = 3          # zoveel wedervragen op rij zonder tik, dan stoppen
 TRIL_NEGEER_S = 0.8        # trilgeluid aan het begin van een vervolgopname
 PIPELINE_TIMEOUT_S = 120
 # Pas luisteren als het antwoord is uitgesproken; anders hoort de hanger de speaker.
